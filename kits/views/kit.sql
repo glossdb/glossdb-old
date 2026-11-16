@@ -1087,11 +1087,16 @@ DECLARE TEST orphan_test ON orphan_check BY (AGENT, HUMAN) DETECTOR rate_toleran
 -- `before` is the state the check held before the newest change moved it.
 -- The check reads its own stored result (a function's own result is never
 -- its input), so a run on the same rows and definition keeps `before` as
--- it is, and the next change moves it. breach_rate is the largest rise of
--- a column's empty share, the share of the view's rows that lost a value
--- in that column; `columns` lists each column whose share rose past the
--- tolerance. A column that was mostly empty before cannot rise past it,
--- and stays quiet. The first run holds the state and compares nothing.
+-- it is, and the next change moves it; while the check is over its
+-- tolerance, `before` stays the last state within it, so a later load
+-- that moves other columns does not clear a column that emptied.
+-- breach_rate is the largest rise of a column's empty share, the share of
+-- the view's rows that lost a value in that column; `columns` lists each
+-- column whose share rose past the tolerance, and `cause` says that the
+-- definition moved, where it did (a load's change is load_changes()'s, which
+-- `next` serves beside it). A column that was mostly empty before cannot
+-- rise past the tolerance, and stays quiet. The first run holds the state
+-- and compares nothing.
 DECLARE ASPECT completeness_check WITH $${
   "description": "Each column the view serves keeps its values. Fails where a load of a table the view reads, or its definition recorded again, emptied a column on a larger share of the rows than the tolerance.",
   "type": "object", "x-subject": "view",
@@ -1099,6 +1104,7 @@ DECLARE ASPECT completeness_check WITH $${
                  "breach_rate": {"type": ["number", "null"]},
                  "columns": {"type": ["array", "null"], "items": {"type": "object"}},
                  "held": {"type": ["object", "null"]}, "before": {"type": ["object", "null"]},
+                 "cause": {"type": ["string", "null"]},
                  "finding": {"type": ["string", "null"]}, "fix": {"type": ["string", "null"]},
                  "tolerance": {"type": "number"}, "basis": {"type": "string"}}
 }$$ AS FACT ON TABLE;
@@ -1115,12 +1121,13 @@ DECLARE FUNCTION completeness_check FOR GLOBAL AS $$
             'columns': (SELECT list({'column': col, 'empty': round(1 - filled / greatest(n, 1)::DOUBLE, 4)} ORDER BY col) FROM cells)} AS held),
   typed AS (
     SELECT from_json(value->'held', '{"rows": "BIGINT", "definition": "VARCHAR", "columns": [{"column": "VARCHAR", "empty": "DOUBLE"}]}') AS held,
-           from_json(value->'before', '{"rows": "BIGINT", "definition": "VARCHAR", "columns": [{"column": "VARCHAR", "empty": "DOUBLE"}]}') AS before
+           from_json(value->'before', '{"rows": "BIGINT", "definition": "VARCHAR", "columns": [{"column": "VARCHAR", "empty": "DOUBLE"}]}') AS before,
+           coalesce(try_cast(value->>'breach_rate' AS DOUBLE), 0.0) > (SELECT tolerance FROM tol) AS over
     FROM prev),
   state AS (
     SELECT n.held,
            CASE WHEN NOT EXISTS (SELECT 1 FROM typed) THEN NULL
-                WHEN (SELECT held FROM typed) = n.held THEN (SELECT before FROM typed)
+                WHEN (SELECT held FROM typed) = n.held OR (SELECT over FROM typed) THEN (SELECT before FROM typed)
                 ELSE (SELECT held FROM typed) END AS before
     FROM now_ n),
   rose AS (
@@ -1138,6 +1145,8 @@ DECLARE FUNCTION completeness_check FOR GLOBAL AS $$
          CASE WHEN j.applicable THEN j.rate END AS breach_rate,
          (SELECT list({'column': col, 'before': was, 'now': now_} ORDER BY rise DESC, col) FROM emptied) AS columns,
          s.held, s.before,
+         CASE WHEN EXISTS (SELECT 1 FROM emptied) AND j.redefined
+              THEN 'the definition of ' || $subject || ' was recorded again' END AS cause,
          CASE WHEN EXISTS (SELECT 1 FROM emptied)
               THEN (SELECT string_agg(col || ' is ' || round(now_ * 100, 1) || '% empty, ' || round(was * 100, 1) || '% before', ', ' ORDER BY rise DESC, col) FROM emptied)
                    || CASE WHEN j.redefined THEN ', since the definition of ' || split_part($subject, '.', 2) || ' was recorded again'

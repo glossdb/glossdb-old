@@ -927,6 +927,21 @@ SELECT state, current, score FROM view_tests() WHERE view = 'line_status' AND te
 ----
 red	true	1.0
 
+# a load that fills the note moves the view, and the code stays held against the state before it emptied
+statement ok
+CREATE OR REPLACE TABLE fin.status_lines AS
+  SELECT i AS line_id, ['(OP) Operating', '(SB) Standby', '(RE) Retired'][i % 3 + 1] AS status, 'note ' || i AS note
+  FROM range(100) r(i);
+
+statement ok
+SELECT completeness_check() FROM fin.line_status;
+
+query TRTT
+SELECT state, score, evidence->'columns'->0->>'column', evidence->>'cause' IS NOT NULL
+FROM view_tests() WHERE view = 'line_status' AND test = 'completeness_test';
+----
+red	1.0	code	true
+
 # the definition corrected: the code is filled again, and nothing emptied
 statement ok
 GLOSS line_status ON fin AS $${"sql": "SELECT line_id, nullif(regexp_extract(status, '^\\((\\w+)\\)', 1), '') AS code, note FROM fin.status_lines"}$$;

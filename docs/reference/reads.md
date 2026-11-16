@@ -299,9 +299,12 @@ JSON list.
 the state now (`rows`, `definition`, a fingerprint of the definition's
 SQL, and `columns`, each column's share of empty values), `before` the
 state before the newest change moved it. `columns` lists each column
-whose empty share rose past the tolerance, with `before` and `now`.
-The check reads its own stored result, so the same rows loaded again
-keep `before` as it is.
+whose empty share rose past the tolerance, with `before` and `now`;
+`cause` says when the definition moved, and `next` serves a load's
+change from `load_changes()` beside it. The check reads its own stored
+result, so the same rows loaded again keep `before` as it is. While
+the test is red, `before` stays the last state within the tolerance:
+a later load does not clear a column that emptied.
 
 ## The outlook and plan kits (preview)
 

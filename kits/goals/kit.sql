@@ -245,7 +245,8 @@ CREATE OR REPLACE MACRO main.relationship_side(ds, t, cols, quoted) AS
 -- next: what is open on the bound dataset, read from the states the
 -- catalog holds. One row per asset, state and level: level, ord, kind,
 -- asset, state, who (agent or person), open (the finding), for_view (the
--- views that read the asset), cause (what the newest load changed),
+-- views that read the asset), cause (what the newest load changed, or
+-- the `cause` a test's result brings),
 -- statement (what opens the work; <...> marks what only the author can
 -- fill). The rows are ordered by level, then ord, then asset, then the
 -- finding (a test's starts with the test's name).
@@ -486,7 +487,7 @@ CREATE OR REPLACE VIEW main.next AS
   s_test AS (
     SELECT CASE t.state WHEN 'red' THEN 'must' ELSE 'should' END, 3, 'test', t.subject, t.state, 'agent',
            t.test || coalesce(': ' || coalesce(t.evidence->>'finding', t.evidence->>'reason'), ''), t.view,
-           coalesce(vc.causes, ''),
+           coalesce(t.evidence->>'cause', vc.causes, ''),
            coalesce(t.evidence->>'fix',
                     CASE WHEN t.state IN ('red', 'orange') AND t.declared_by NOT LIKE 'kit:%'
                          THEN '-- the data breaks the rule. Fix the load query or the view''s definition, then run the check again:' || chr(10)
