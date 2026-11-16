@@ -295,6 +295,14 @@ relationship's `relationship_coherence`. The keys are values from the
 data, each cut to its first 100 characters; a key of two columns is a
 JSON list.
 
+`completeness_test` keeps the view's state in its result: `held` is
+the state now (`rows`, `definition`, a fingerprint of the definition's
+SQL, and `columns`, each column's share of empty values), `before` the
+state before the newest change moved it. `columns` lists each column
+whose empty share rose past the tolerance, with `before` and `now`.
+The check reads its own stored result, so the same rows loaded again
+keep `before` as it is.
+
 ## The outlook and plan kits (preview)
 
 Stored results, read back as SQL ([outlook](../usage/outlook.md)).

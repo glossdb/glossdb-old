@@ -15,13 +15,15 @@ data. It has a state, and the state is read again after each load.
 ## The built-in tests
 
 Each view gets the join and orphan tests, on the tables its definition
-scans; each metric also gets the additivity test; each loaded table
-whose `entity` states a `grain` gets the grain test:
+scans, and the completeness test on the columns it serves; each metric
+also gets the additivity test; each loaded table whose `entity` states
+a `grain` gets the grain test:
 
 | Test | Checks | Red when |
 |---|---|---|
 | `join_test` | join fan-out, and effective-dated tables (annotated `validity` with `valid_from`, `valid_to`) | the definition joins two tables on columns whose values repeat on both sides, so the join multiplies rows; or it reads an effective-dated table without bounding both validity dates, so a row counts once per version. A join on several columns is judged on its key as a whole: a side holds each key once where one of its columns is unique or its columns hold the grain its table states; where neither side does, the test is `yellow` and its fix states the grain |
 | `orphan_test` | referential integrity on the declared relationships between the scanned tables | rows find no parent; the score is the highest orphan rate |
+| `completeness_test` | each column the view serves, against its state before the newest load of a table it reads or the newest definition | a column's share of empty values (NULL) rose by more than the test's threshold, 0.1: a share of the rows lost their value. The score is the largest rise; the finding names each column with its share before and now, and whether the definition or a load moved it. A column mostly empty before cannot rise past the threshold. The first run holds the state and compares nothing |
 | `measure_additivity_test` | the additivity of the value column | none is stated, or a ratio, an average or a distinct count is marked as summable |
 | `grain_test` | the grain the table's `entity` states, at each load | a key repeats in the loaded rows, such as a line sent twice; the score is the share of rows past the first per key |
 
@@ -32,8 +34,8 @@ the join columns, `relationship_coherence()` on each declared
 relationship between the scanned tables. The server computes those
 first, from what each test's check reads. A test whose evidence is
 missing is `yellow` and its `reason` names the measurement to run. A
-table view and a single value carry the join and orphan tests, the
-tests on what they read and the tests you declare on them.
+table view and a single value carry the join, orphan and completeness
+tests, the tests on what they read and the tests you declare on them.
 
 ## Read the results
 

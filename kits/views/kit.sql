@@ -622,7 +622,8 @@ WHERE m.view IN (SELECT view FROM views);
 -- checked against its definition and the evidence the quality kit
 -- stored, never against the data again. join_check is a join that
 -- repeats rows, orphan_check referential integrity on the declared
--- joins, both on every view (a table, a single value, a metric);
+-- joins, completeness_check a column the view serves that a load or a new
+-- definition emptied, all three on every view (a table, a single value, a metric);
 -- additivity_check the additivity of a metric's value, which only a
 -- metric has. Each is a measurement over the view,
 -- `SELECT <check>() FROM <dataset>.<view>`, whose breach_rate
@@ -1078,6 +1079,82 @@ DECLARE FUNCTION orphan_check FOR GLOBAL AS $$
 $$ RETURNS orphan_check;
 
 DECLARE TEST orphan_test ON orphan_check BY (AGENT, HUMAN) DETECTOR rate_tolerance THRESHOLD 0.0;
+
+-- completeness_check: each column the view serves, held against its own
+-- state before the newest load of a table it reads or the newest
+-- definition. `held` is the view's state now: its rows, a fingerprint of
+-- its definition's SQL, and each column's share of empty values (NULL);
+-- `before` is the state the check held before the newest change moved it.
+-- The check reads its own stored result (a function's own result is never
+-- its input), so a run on the same rows and definition keeps `before` as
+-- it is, and the next change moves it. breach_rate is the largest rise of
+-- a column's empty share, the share of the view's rows that lost a value
+-- in that column; `columns` lists each column whose share rose past the
+-- tolerance. A column that was mostly empty before cannot rise past it,
+-- and stays quiet. The first run holds the state and compares nothing.
+DECLARE ASPECT completeness_check WITH $${
+  "description": "Each column the view serves keeps its values. Fails where a load of a table the view reads, or its definition recorded again, emptied a column on a larger share of the rows than the tolerance.",
+  "type": "object", "x-subject": "view",
+  "properties": {"applicable": {"type": "boolean"}, "reason": {"type": ["string", "null"]},
+                 "breach_rate": {"type": ["number", "null"]},
+                 "columns": {"type": ["array", "null"], "items": {"type": "object"}},
+                 "held": {"type": ["object", "null"]}, "before": {"type": ["object", "null"]},
+                 "finding": {"type": ["string", "null"]}, "fix": {"type": ["string", "null"]},
+                 "tolerance": {"type": "number"}, "basis": {"type": "string"}}
+}$$ AS FACT ON TABLE;
+
+DECLARE FUNCTION completeness_check FOR GLOBAL AS $$
+  WITH d AS (SELECT * FROM definition('itself')),
+  prev AS (SELECT value FROM results('completeness_check', 'itself') WHERE value IS NOT NULL),
+  tol AS (
+    SELECT coalesce(max(try_cast(value->>'tolerance' AS DOUBLE)), max(threshold), 0.0) AS tolerance
+    FROM annotations('completeness_check', 'itself') WHERE state IN ('current', 'stale', 'missing')),
+  cells AS (SELECT "column" AS col, count(*) AS n, count(val) AS filled FROM dataset_cells($subject, 'itself') GROUP BY ALL),
+  now_ AS (
+    SELECT {'rows': (SELECT max(n) FROM cells), 'definition': (SELECT md5(coalesce(sql, '')) FROM d),
+            'columns': (SELECT list({'column': col, 'empty': round(1 - filled / greatest(n, 1)::DOUBLE, 4)} ORDER BY col) FROM cells)} AS held),
+  typed AS (
+    SELECT from_json(value->'held', '{"rows": "BIGINT", "definition": "VARCHAR", "columns": [{"column": "VARCHAR", "empty": "DOUBLE"}]}') AS held,
+           from_json(value->'before', '{"rows": "BIGINT", "definition": "VARCHAR", "columns": [{"column": "VARCHAR", "empty": "DOUBLE"}]}') AS before
+    FROM prev),
+  state AS (
+    SELECT n.held,
+           CASE WHEN NOT EXISTS (SELECT 1 FROM typed) THEN NULL
+                WHEN (SELECT held FROM typed) = n.held THEN (SELECT before FROM typed)
+                ELSE (SELECT held FROM typed) END AS before
+    FROM now_ n),
+  rose AS (
+    SELECT c.column AS col, b.empty AS was, c.empty AS now_, round(c.empty - b.empty, 4) AS rise
+    FROM state s, unnest(s.held.columns) t(c), unnest(s.before.columns) u(b) WHERE b.column = c.column),
+  emptied AS (SELECT * FROM rose, tol WHERE rise > tol.tolerance),
+  j AS (
+    SELECT s.held.columns IS NOT NULL AS applicable,
+           coalesce((SELECT max(greatest(rise, 0.0)) FROM rose), 0.0) AS rate,
+           s.before.definition IS DISTINCT FROM s.held.definition AS redefined,
+           (SELECT redefine_statement(view) FROM d) AS redefine
+    FROM state s)
+  SELECT j.applicable,
+         CASE WHEN NOT j.applicable THEN split_part($subject, '.', 2) || ' serves no rows' END AS reason,
+         CASE WHEN j.applicable THEN j.rate END AS breach_rate,
+         (SELECT list({'column': col, 'before': was, 'now': now_} ORDER BY rise DESC, col) FROM emptied) AS columns,
+         s.held, s.before,
+         CASE WHEN EXISTS (SELECT 1 FROM emptied)
+              THEN (SELECT string_agg(col || ' is ' || round(now_ * 100, 1) || '% empty, ' || round(was * 100, 1) || '% before', ', ' ORDER BY rise DESC, col) FROM emptied)
+                   || CASE WHEN j.redefined THEN ', since the definition of ' || split_part($subject, '.', 2) || ' was recorded again'
+                           ELSE ', since a load of a table ' || split_part($subject, '.', 2) || ' reads' END END AS finding,
+         CASE WHEN EXISTS (SELECT 1 FROM emptied) THEN concat_ws(chr(10),
+           CASE WHEN j.redefined
+                THEN '-- compare the expression of each column with the definition before (SELECT body FROM glossary_history WHERE subject = '''
+                     || split_part($subject, '.', 1) || ''' AND aspect = ''' || split_part($subject, '.', 2) || ''' ORDER BY begin_snapshot DESC LIMIT 2), correct it and record the definition again:' || chr(10)
+                     || j.redefine
+                ELSE '-- the newest load carries these columns empty (load_changes() says what it changed): fix the source or the load query and load again (IMPORT)' END,
+           '-- where the columns are right as they are now, accept the rate with the reason:',
+           '-- ' || main.gloss_statement('completeness_check', $subject,
+                    '{"tolerance": ' || ceil(j.rate * 1000) / 1000 || ', "basis": "<why these columns are empty now>"}')) END AS fix
+  FROM j, state s
+$$ RETURNS completeness_check;
+
+DECLARE TEST completeness_test ON completeness_check BY (AGENT, HUMAN) DETECTOR rate_tolerance THRESHOLD 0.1;
 
 --===------------------------------------------------------------------===--
 -- view_tests(): every test on each view of the bound dataset and on

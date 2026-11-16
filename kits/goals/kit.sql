@@ -56,7 +56,8 @@ wants AS (
   SELECT DISTINCT t.subject, r.what AS function, r."where"
   FROM tests t JOIN checks c ON c.aspect = t.aspect JOIN fns f ON f.name = c.name,
        unnest(from_json(f.reads, '[{"kind": "VARCHAR", "read": "VARCHAR", "what": "VARCHAR", "where": "VARCHAR"}]')) u(r)
-  WHERE t.run <> '' AND r.kind = 'read' AND r.read = 'results'
+  -- a check's read of its own result is the state it held, never an input to compute first
+  WHERE t.run <> '' AND r.kind = 'read' AND r.read = 'results' AND r.what <> c.name
   UNION
   SELECT DISTINCT v.subject, r.what, r."where"
   FROM served v JOIN fns f ON f.name = v.function,

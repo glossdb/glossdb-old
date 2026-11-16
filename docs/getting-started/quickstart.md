@@ -207,8 +207,8 @@ with its state:
 SELECT test, subject, state, score FROM view_tests();
 ```
 
-`orphan_test` is red; `join_test` and `measure_additivity_test` are
-green. The `statement` column of `next` carries
+`orphan_test` is red; `join_test`, `completeness_test` and
+`measure_additivity_test` are green. The `statement` column of `next` carries
 the fix: repair the load, or accept the rate with a reason.
 
 ## 6. Review

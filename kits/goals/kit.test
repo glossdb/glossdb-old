@@ -119,6 +119,7 @@ could	describe	ops.orders_raw	missing
 should	test	ops.orders	not_run
 should	test	ops.orders	not_run
 should	test	ops.orders	not_run
+should	test	ops.orders	not_run
 
 statement ok
 CREATE TABLE memory.main.next_without AS SELECT * FROM next;
@@ -669,10 +670,10 @@ statement ok
 GLOSS driver_points ON grid AS $${"stopped": "not a metric of this test"}$$;
 
 statement ok
-SELECT additivity_check(), join_check(), orphan_check() FROM grid.entries;
+SELECT additivity_check(), join_check(), orphan_check(), completeness_check() FROM grid.entries;
 
 statement ok
-SELECT additivity_check(), join_check(), orphan_check() FROM grid.points;
+SELECT additivity_check(), join_check(), orphan_check(), completeness_check() FROM grid.points;
 
 query I
 SELECT count(*) FROM results_due();
@@ -757,6 +758,7 @@ SELECT ord, function, subject FROM results_due() ORDER BY ord, run;
 1	column_profile	harm.results.points
 1	column_profile	harm.results.result_id
 1	relationship_coherence	harm.results.driver_id -> harm.drivers.driver_id
+2	completeness_check	harm.driver_results
 2	join_check	harm.driver_results
 2	orphan_check	harm.driver_results
 
@@ -779,7 +781,7 @@ statement ok
 SELECT relationship_coherence() FROM harm.results.driver_id -> harm.drivers.driver_id;
 
 statement ok
-SELECT join_check(), orphan_check() FROM harm.driver_results;
+SELECT join_check(), orphan_check(), completeness_check() FROM harm.driver_results;
 
 query I
 SELECT count(*) FROM results_due();
@@ -790,6 +792,7 @@ SELECT count(*) FROM results_due();
 query TTR
 SELECT test, state, round(score, 4) FROM view_tests() WHERE view = 'driver_results' ORDER BY test;
 ----
+completeness_test	green	0.0
 join_test	green	0.0
 orphan_test	red	0.1667
 
@@ -830,6 +833,7 @@ query ITT
 SELECT ord, function, subject FROM results_due() ORDER BY ord, run;
 ----
 1	column_profile	harm.circuits.name
+2	completeness_check	harm.circuit_count
 2	join_check	harm.circuit_count
 2	orphan_check	harm.circuit_count
 
@@ -888,3 +892,27 @@ query TI
 SELECT (SELECT state FROM view_tests() WHERE test = 'grain_test'), count(*) FROM next WHERE asset = 'harm.laps' AND kind = 'test';
 ----
 green	0
+
+# --- a change that empties a column a view serves is a must on the view: the results come again with the points
+# empty on all but one row in ten, and driver_results serves them so
+statement ok
+SELECT completeness_check() FROM harm.driver_results;
+
+statement ok
+CREATE OR REPLACE TABLE harm.results AS
+  SELECT i AS result_id, i % 6 AS driver_id, CASE WHEN i % 10 = 0 THEN (i % 10)::DOUBLE END AS points FROM range(60) t(i);
+
+query ITT
+SELECT ord, function, subject FROM results_due() WHERE function = 'completeness_check' AND subject = 'harm.driver_results';
+----
+2	completeness_check	harm.driver_results
+
+statement ok
+SELECT completeness_check() FROM harm.driver_results;
+
+query TTTTT
+SELECT level, asset, state, starts_with(open, 'completeness_test'),
+       contains(statement, 'GLOSS completeness_check ON harm.driver_results AS $${"tolerance": 0.88')
+FROM next WHERE kind = 'test' AND asset = 'harm.driver_results' AND starts_with(open, 'completeness_test');
+----
+must	harm.driver_results	red	true	true
