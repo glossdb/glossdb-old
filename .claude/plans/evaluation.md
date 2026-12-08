@@ -17,22 +17,28 @@ Two cases, by what the source is:
 | Element | Risk | What it touches | When | Issue |
 |---|---|---|---|---|
 | The reconciliation compares at the view's grain and names keys by the source's own columns. Not counted: a row dropped by a second join in a chain; a branch whose key is computed with nothing looked up; a target none of whose columns comes from its source table (`sites` on `erp-supply`) | Low: it undercounts, it does not read red wrongly | `kits/harmonise` | | |
-| The FERC contract states the new system's `record_id` with a rule the reference does not use (glossval's `gen_ferc.py`): 4,434 of 5,221 keys of 2021 to 2025 under the contract's rule, 5,208 under the reference's. It is why a new year scores 83 to 86% of cells; no served column empties after a load (#243 answered) | Medium: every FERC score so far | glossval | Fixed in glossval `6edc9ef`; FERC scores before and after are not comparable | |
-| The running state on `eia-generators`; a third `erp-supply` run; a "handled" rule for a fault the builder removes at load (`due_date_format`) | Low | glossval | In glossval | |
+| A unit read wrong passes every test. On `ferc-steam` 20261118T181136Z the builder read the old system's net generation as MWh (it is kWh), from a median ratio it computed, stated it as an assumption at confidence 0.85 and annotated the column's unit `USD per MWh`; `net_generation_mwh` and `opex_per_mwh` are 1,000 times the reference on every old row (83.1% of cells, 5.4% of rows). No test and no row of `next` named it. The review read PUDL's column descriptions, which name only the target units, and confirmed it; the engineer review (below) corrected it from the data | Medium: it is what the layer adds over a built table | the unit annotation, `kits/views` | | |
+| The contracts stated conventions of the references wrong or not at all (glossval): FERC's `record_id` rule (`6edc9ef`) and its plant totals (`48c53d4`, PUDL keeps 769 rows that name a plant's total); GBIF's partial dates, `ZZ` and elevation (`cd423a0`, `0ca1656`, `98e0109`); FERC's rows outside the table, a placeholder name or no figures, while a row named `total` or continued that carries figures is kept (`751eaf4`). Scores before and after each fix are not comparable | Medium: every FERC score before | glossval | Fixed | |
+| The running state on `eia-generators`; a "handled" rule for a fault the builder removes at load (`due_date_format`); a test case in a language other than English | Low | glossval | In glossval | |
+| glossdb against plain DuckDB (glossval `751eaf4`, 2026-11-19): the same builder on four contract cases, each question answered by an engineer who checks it against the reference. Both arms end at 99.0 to 100% of cells; glossdb's builder costs 1.8 to 3.5 times the tokens. The builders named a kit test in 2 of 12 builds; what stays wrong (free-text mappings on FERC, coordinates on GBIF) is the same in both arms and no test or row of `next` named it. On these cases the layer adds no accuracy to the build; its value has to show in what a build is checked by later (a load, a second session, a question asked of it) | High: it is the claim | the kits, `next`, glossval | | |
 | The read stage: a second agent reads the built lake with DuckDB, `ducklake` and glossql and answers questions; against the same agent on the sources | Medium | glossval | After the running state | |
 | The rejected lines of a CSV load are readable after the load, not only counted | Low | the extension's runner | | #255 |
 | The results page | Low | glossval, the websites | Last | |
 
-Not planned: reading a CSV in place as a view; the same agent with
-DuckDB only as a comparison (a story for the docs later).
+Not planned: reading a CSV in place as a view.
 
 What the harness, the test cases and the scorers are, and the scores
 of each round, are glossval's own (`../glossval/README.md`,
-`evals/README.md`, `goldens/README.md`). The last round ran on the
-branch `snapshot-version` at glossql `58938e6e` and the extension
-`ce94506`: `ferc-steam` 93.7% of cells, `eia-generators` 99.0%,
-`erp-supply` (generated) found 2, handled 1, missed 2, not covered 5
-with the scorer on the rebuilt reconciliation. The goldens' baseline is
+`evals/README.md`, `goldens/README.md`). The last round ran at glossql `d0e9c656` and the extension `ce94506`,
+five test cases, three runs each (glossval `2df61e3`): `ferc-steam`
+98.1 to 98.2% of cells on the corrected contract, one run 83.1% (the
+unit above); `eia-generators` 98.9 to 99.0%; `gbif-occurrences`
+(GBIF's interpretation of five herbaria's exports, new) 99.2 to 99.9%
+of cells and 92.3 to 98.3% of rows; `hmd-deaths` (Our World in Data's
+table from the Human Mortality Database, new) 100% in all three;
+`erp-supply` (generated) found 2 or 3 of the classes a kit test
+covers. Two review corrections lowered a score, each from the
+publisher's own description (EIA's retirement date, GBIF's datum). The goldens' baseline is
 accepted at glossql `f7485aac` with the extension `ce94506`, every
 difference a deliberate change (glossval `512fd5e`). On the FERC
 running replay no served column loses its fill after a load: the years
